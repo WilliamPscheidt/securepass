@@ -320,7 +320,11 @@ func (c *Controller) showCreateVaultDialog(path string) {
 	strengthLabel := widget.NewLabel("Força: Vazia")
 	pwEntry.OnChanged = func(s string) {
 		st := security.EvaluatePasswordStrength(s)
-		strengthLabel.SetText(fmt.Sprintf("Força: %s (%.1f bits de entropia)", st.Label, st.EntropyBits))
+		suffix := ""
+		if s != "" && security.CheckMasterPasswordWarning([]byte(s)) != "" {
+			suffix = " — ⚠ Insegura"
+		}
+		strengthLabel.SetText(fmt.Sprintf("Força: %s (%.1f bits de entropia)%s", st.Label, st.EntropyBits, suffix))
 	}
 
 	form := container.NewVBox(
@@ -350,30 +354,45 @@ func (c *Controller) showCreateVaultDialog(path string) {
 			return
 		}
 
-		progress := dialog.NewCustomWithoutButtons("Criptografando...", widget.NewLabel("Derivando chave Argon2id e criando cofre..."), c.window)
-		progress.Show()
+		startCreate := func() {
+			progress := dialog.NewCustomWithoutButtons("Criptografando...", widget.NewLabel("Derivando chave Argon2id e criando cofre..."), c.window)
+			progress.Show()
 
-		go func() {
-			sess, err := vault.CreateVault(path, pwBytes)
-			security.ZeroBytes(pwBytes)
-			fyne.Do(func() {
-				progress.Hide()
-				if err != nil {
-					dialog.ShowError(err, c.window)
+			go func() {
+				sess, err := vault.CreateVault(path, pwBytes)
+				security.ZeroBytes(pwBytes)
+				fyne.Do(func() {
+					progress.Hide()
+					if err != nil {
+						dialog.ShowError(err, c.window)
+						return
+					}
+					c.mu.Lock()
+					c.session = sess
+					c.currentPath = path
+					c.failedAttempts = 0
+					c.lastActivity = time.Now()
+					c.mu.Unlock()
+
+					c.cfg.LastVaultPath = path
+					_ = vault.SaveConfig(c.cfg)
+					c.showVaultScreen()
+				})
+			}()
+		}
+
+		if warn := security.CheckMasterPasswordWarning(pwBytes); warn != "" {
+			dialog.ShowConfirm("Aviso de Senha Insegura", warn+"\n\nDeseja criar o cofre mesmo assim?", func(proceed bool) {
+				if !proceed {
+					security.ZeroBytes(pwBytes)
 					return
 				}
-				c.mu.Lock()
-				c.session = sess
-				c.currentPath = path
-				c.failedAttempts = 0
-				c.lastActivity = time.Now()
-				c.mu.Unlock()
+				startCreate()
+			}, c.window)
+			return
+		}
 
-				c.cfg.LastVaultPath = path
-				_ = vault.SaveConfig(c.cfg)
-				c.showVaultScreen()
-			})
-		}()
+		startCreate()
 	}, c.window)
 	d.Resize(fyne.NewSize(480, 320))
 	d.Show()
@@ -1002,7 +1021,11 @@ func (c *Controller) showChangeMasterPasswordDialog() {
 	strengthLbl := widget.NewLabel("Força: Vazia")
 	newEntry.OnChanged = func(s string) {
 		st := security.EvaluatePasswordStrength(s)
-		strengthLbl.SetText(fmt.Sprintf("Força: %s (%.1f bits)", st.Label, st.EntropyBits))
+		suffix := ""
+		if s != "" && security.CheckMasterPasswordWarning([]byte(s)) != "" {
+			suffix = " — ⚠ Insegura"
+		}
+		strengthLbl.SetText(fmt.Sprintf("Força: %s (%.1f bits)%s", st.Label, st.EntropyBits, suffix))
 	}
 
 	form := container.NewVBox(
@@ -1038,22 +1061,45 @@ func (c *Controller) showChangeMasterPasswordDialog() {
 			return
 		}
 
-		progress := dialog.NewCustomWithoutButtons("Re-criptografando...", widget.NewLabel("Gerando novo salt e re-criptografando cofre..."), c.window)
-		progress.Show()
-
-		go func() {
-			err := sess.ChangeMasterPassword(currBytes, newBytes)
+		if err := security.ValidateMasterPassword(newBytes); err != nil {
 			security.ZeroBytes(currBytes)
 			security.ZeroBytes(newBytes)
-			fyne.Do(func() {
-				progress.Hide()
-				if err != nil {
-					dialog.ShowError(err, c.window)
+			dialog.ShowError(err, c.window)
+			return
+		}
+
+		startChange := func() {
+			progress := dialog.NewCustomWithoutButtons("Re-criptografando...", widget.NewLabel("Gerando novo salt e re-criptografando cofre..."), c.window)
+			progress.Show()
+
+			go func() {
+				err := sess.ChangeMasterPassword(currBytes, newBytes)
+				security.ZeroBytes(currBytes)
+				security.ZeroBytes(newBytes)
+				fyne.Do(func() {
+					progress.Hide()
+					if err != nil {
+						dialog.ShowError(err, c.window)
+						return
+					}
+					dialog.ShowInformation("Sucesso", "Senha mestra alterada e cofre re-criptografado com novo salt e nonce.", c.window)
+				})
+			}()
+		}
+
+		if warn := security.CheckMasterPasswordWarning(newBytes); warn != "" {
+			dialog.ShowConfirm("Aviso de Senha Insegura", warn+"\n\nDeseja alterar para esta senha mesmo assim?", func(proceed bool) {
+				if !proceed {
+					security.ZeroBytes(currBytes)
+					security.ZeroBytes(newBytes)
 					return
 				}
-				dialog.ShowInformation("Sucesso", "Senha mestra alterada e cofre re-criptografado com novo salt e nonce.", c.window)
-			})
-		}()
+				startChange()
+			}, c.window)
+			return
+		}
+
+		startChange()
 	}, c.window)
 	d.Resize(fyne.NewSize(460, 340))
 	d.Show()

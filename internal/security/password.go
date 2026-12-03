@@ -220,14 +220,24 @@ func EvaluatePasswordStrength(pw string) PasswordStrength {
 	}
 }
 
-// ValidateMasterPassword enforces minimum security requirements for a master password.
+// ValidateMasterPassword ensures the master password is not empty.
+// Weak passwords are allowed; use CheckMasterPasswordWarning to warn the user.
 func ValidateMasterPassword(pw []byte) error {
+	if len(pw) == 0 {
+		return errors.New("a senha mestra não pode ser vazia")
+	}
+	return nil
+}
+
+// CheckMasterPasswordWarning returns a warning message if the master password is weak or short,
+// or an empty string if it meets recommended security standards.
+func CheckMasterPasswordWarning(pw []byte) string {
 	if len(pw) < 12 {
-		return errors.New("a senha mestra deve ter pelo menos 12 caracteres")
+		return "Aviso: esta senha mestra tem menos de 12 caracteres e é considerada INSEGURA."
 	}
 	strength := EvaluatePasswordStrength(string(pw))
 	if strength.Score < 3 {
-		return errors.New("senha mestra muito previsível; use pelo menos 12 caracteres misturando letras maiúsculas, minúsculas, números ou símbolos")
+		return "Aviso: esta senha mestra é previsível/fraca e é considerada INSEGURA (recomendado misturar maiúsculas, minúsculas, números ou símbolos)."
 	}
-	return nil
+	return ""
 }

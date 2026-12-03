@@ -45,13 +45,19 @@ func TestGeneratePasswordClassesAndLength(t *testing.T) {
 }
 
 func TestValidateMasterPassword(t *testing.T) {
-	if err := ValidateMasterPassword([]byte("short")); err == nil {
-		t.Fatal("expected error for short master password")
+	if err := ValidateMasterPassword([]byte("")); err == nil {
+		t.Fatal("expected error for empty master password")
 	}
-	if err := ValidateMasterPassword([]byte("aaaaaaaaaaaa")); err == nil {
-		t.Fatal("expected error for weak single-class master password")
+	if err := ValidateMasterPassword([]byte("123456")); err != nil {
+		t.Fatalf("expected weak master password to be allowed, got: %v", err)
 	}
-	if err := ValidateMasterPassword([]byte("M3uC0fr3S3gur0!2026")); err != nil {
-		t.Fatalf("expected strong master password to pass, got: %v", err)
+	if warn := CheckMasterPasswordWarning([]byte("123456")); warn == "" {
+		t.Fatal("expected warning for short master password")
+	}
+	if warn := CheckMasterPasswordWarning([]byte("aaaaaaaaaaaa")); warn == "" {
+		t.Fatal("expected warning for weak single-class master password")
+	}
+	if warn := CheckMasterPasswordWarning([]byte("M3uC0fr3S3gur0!2026")); warn != "" {
+		t.Fatalf("expected no warning for strong master password, got: %s", warn)
 	}
 }

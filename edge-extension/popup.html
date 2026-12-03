@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>GoPassword</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="GoPassword" class="logo" />
+      <div>
+        <h1>GoPassword</h1>
+        <span class="subtitle">Argon2id + XChaCha20-Poly1305</span>
+      </div>
+    </div>
+    <button id="lockBtn" class="btn btn-danger hidden" title="Bloquear cofre">Bloquear</button>
+  </header>
+
+  <main>
+    <div id="errorBanner" class="banner error hidden"></div>
+    <div id="infoBanner" class="banner info hidden"></div>
+
+    <!-- Unlock View -->
+    <section id="unlockView" class="view hidden">
+      <label for="vaultPathInput">Caminho do Cofre (.gpv)</label>
+      <input id="vaultPathInput" type="text" placeholder="Ex: C:\Users\...\meu_cofre.gpv" />
+
+      <label for="masterPwInput">Senha Mestra</label>
+      <input id="masterPwInput" type="password" placeholder="Digite sua senha mestra" autocomplete="off" />
+
+      <button id="unlockBtn" class="btn btn-primary full">Desbloquear Cofre</button>
+      <p class="hint">
+        A chave é derivada localmente via Native Messaging e mantida apenas em memória.
+      </p>
+    </section>
+
+    <!-- Vault View -->
+    <section id="vaultView" class="view hidden">
+      <div class="search-row">
+        <input id="searchInput" type="text" placeholder="Buscar entrada..." />
+        <button id="genToggleBtn" class="btn btn-secondary" title="Gerar senha segura">Gerar</button>
+      </div>
+
+      <div id="genPanel" class="gen-panel hidden">
+        <div class="gen-row">
+          <input id="genOutput" type="text" readonly />
+          <button id="genCopyBtn" class="btn btn-primary">Copiar</button>
+          <button id="genRefreshBtn" class="btn btn-secondary">↻</button>
+        </div>
+        <div class="gen-opts">
+          <label>Tamanho: <span id="genLenVal">20</span></label>
+          <input id="genLenSlider" type="range" min="10" max="48" value="20" />
+        </div>
+      </div>
+
+      <div id="activeSiteLabel" class="active-site"></div>
+      <ul id="entryList" class="entry-list"></ul>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

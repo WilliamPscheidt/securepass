@@ -34,11 +34,12 @@ type Entry struct {
 
 // VaultData is the plaintext JSON payload encrypted inside the .gpv file.
 type VaultData struct {
-	Version   int       `json:"version"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Folders   []string  `json:"folders,omitempty"`
-	Entries   []Entry   `json:"entries"`
+	Version     int               `json:"version"`
+	CreatedAt   time.Time         `json:"created_at"`
+	UpdatedAt   time.Time         `json:"updated_at"`
+	Folders     []string          `json:"folders,omitempty"`
+	FolderIcons map[string]string `json:"folder_icons,omitempty"`
+	Entries     []Entry           `json:"entries"`
 }
 
 // NewEntryID generates a cryptographically random 128-bit hex identifier.
@@ -143,6 +144,12 @@ func (v *VaultData) RenameFolder(oldName, newName string) bool {
 			v.Entries[i].Folder = newClean
 		}
 	}
+	if v.FolderIcons != nil {
+		if icon, ok := v.FolderIcons[oldClean]; ok {
+			delete(v.FolderIcons, oldClean)
+			v.FolderIcons[newClean] = icon
+		}
+	}
 	sort.Slice(v.Folders, func(i, j int) bool {
 		return strings.ToLower(v.Folders[i]) < strings.ToLower(v.Folders[j])
 	})
@@ -150,7 +157,7 @@ func (v *VaultData) RenameFolder(oldName, newName string) bool {
 	return true
 }
 
-// DeleteFolder removes a folder and moves its entries back to "Sem Pasta" (preserving entries).
+// DeleteFolder removes a folder and moves its entries back to unfiled (shown under "Todas").
 func (v *VaultData) DeleteFolder(name string) bool {
 	if v == nil {
 		return false
@@ -172,8 +179,39 @@ func (v *VaultData) DeleteFolder(name string) bool {
 			v.Entries[i].Folder = ""
 		}
 	}
+	if v.FolderIcons != nil {
+		delete(v.FolderIcons, clean)
+	}
 	v.UpdatedAt = time.Now().UTC()
 	return true
+}
+
+// SetFolderIcon assigns a Font Awesome icon name to a folder.
+func (v *VaultData) SetFolderIcon(folder, iconName string) {
+	if v == nil {
+		return
+	}
+	clean := strings.TrimSpace(folder)
+	if clean == "" || clean == "Todas" {
+		return
+	}
+	if v.FolderIcons == nil {
+		v.FolderIcons = make(map[string]string)
+	}
+	if strings.TrimSpace(iconName) == "" {
+		delete(v.FolderIcons, clean)
+	} else {
+		v.FolderIcons[clean] = strings.TrimSpace(iconName)
+	}
+	v.UpdatedAt = time.Now().UTC()
+}
+
+// GetFolderIcon returns the custom icon name for a folder, or "" if unset.
+func (v *VaultData) GetFolderIcon(folder string) string {
+	if v == nil || v.FolderIcons == nil {
+		return ""
+	}
+	return v.FolderIcons[folder]
 }
 
 // FolderCount returns the number of entries in a given folder ("Todas" or "Sem Pasta" supported).

@@ -48,6 +48,7 @@ type Controller struct {
 	editingEntry    *vault.Entry // non-nil when creating/editing an entry
 
 	folderList      *widget.List
+	iconFolderBtn   *widget.Button
 	renameFolderBtn *widget.Button
 	delFolderBtn    *widget.Button
 	entryList       *widget.List
@@ -522,7 +523,7 @@ func (c *Controller) showVaultScreen() {
 	newBtn := widget.NewButtonWithIcon("Nova Entrada", theme.ContentAddIcon(), func() {
 		c.touchActivity()
 		defaultFolder := ""
-		if c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta" {
+		if c.folderFilter != "" && c.folderFilter != "Todas" {
 			defaultFolder = c.folderFilter
 		}
 		c.editingEntry = &vault.Entry{Category: "Login", Folder: defaultFolder}
@@ -589,22 +590,23 @@ func (c *Controller) showVaultScreen() {
 			countLbl := border.Objects[2].(*widget.Label)
 
 			nameLbl.SetText(fName)
-			if fName == "Todas" {
-				iconWidget.SetResource(theme.HomeIcon())
-			} else if fName == "Sem Pasta" {
-				iconWidget.SetResource(theme.FileIcon())
-			} else {
-				iconWidget.SetResource(theme.FolderIcon())
-			}
 
 			cnt := 0
+			customIcon := ""
 			c.mu.Lock()
 			sess := c.session
 			c.mu.Unlock()
 			if sess != nil {
 				if data, err := sess.Data(); err == nil {
 					cnt = data.FolderCount(fName)
+					customIcon = data.GetFolderIcon(fName)
 				}
+			}
+
+			if fName == "Todas" {
+				iconWidget.SetResource(theme.HomeIcon())
+			} else {
+				iconWidget.SetResource(getFolderIconResource(customIcon))
 			}
 			countLbl.SetText(strconv.Itoa(cnt))
 		},
@@ -618,21 +620,56 @@ func (c *Controller) showVaultScreen() {
 		}
 	}
 
-	c.renameFolderBtn = widget.NewButtonWithIcon("Renomear", theme.DocumentCreateIcon(), func() {
+	c.iconFolderBtn = widget.NewButtonWithIcon("Ícone", theme.ColorPaletteIcon(), func() {
 		c.touchActivity()
-		if c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta" {
+		if c.folderFilter == "" || c.folderFilter == "Todas" {
+			return
+		}
+		target := c.folderFilter
+		currentIcon := ""
+		c.mu.Lock()
+		sess := c.session
+		c.mu.Unlock()
+		if sess != nil {
+			if data, err := sess.Data(); err == nil {
+				currentIcon = data.GetFolderIcon(target)
+			}
+		}
+		c.showFolderIconPickerDialog(currentIcon, func(iconName string) {
+			c.mu.Lock()
+			sess := c.session
+			c.mu.Unlock()
+			if sess == nil {
+				return
+			}
+			data, err := sess.Data()
+			if err != nil {
+				return
+			}
+			data.SetFolderIcon(target, iconName)
+			if err := sess.Save(); err != nil {
+				dialog.ShowError(err, c.window)
+				return
+			}
+			c.refreshFolders()
+		})
+	})
+
+	c.renameFolderBtn = widget.NewButtonWithIcon("", theme.DocumentCreateIcon(), func() {
+		c.touchActivity()
+		if c.folderFilter != "" && c.folderFilter != "Todas" {
 			c.showRenameFolderDialog(c.folderFilter)
 		}
 	})
-	c.delFolderBtn = widget.NewButtonWithIcon("Excluir", theme.DeleteIcon(), func() {
+	c.delFolderBtn = widget.NewButtonWithIcon("", theme.DeleteIcon(), func() {
 		c.touchActivity()
-		if c.folderFilter == "" || c.folderFilter == "Todas" || c.folderFilter == "Sem Pasta" {
+		if c.folderFilter == "" || c.folderFilter == "Todas" {
 			return
 		}
 		target := c.folderFilter
 		dialog.ShowConfirm(
 			"Excluir Pasta",
-			fmt.Sprintf("Excluir a pasta '%s'?\nAs senhas dentro dela não serão apagadas — elas irão para 'Sem Pasta'.", target),
+			fmt.Sprintf("Excluir a pasta '%s'?\nAs senhas dentro dela não serão apagadas e continuarão visíveis em 'Todas'.", target),
 			func(ok bool) {
 				if !ok {
 					return
@@ -664,7 +701,7 @@ func (c *Controller) showVaultScreen() {
 
 	folderSidebar := container.NewBorder(
 		container.NewVBox(folderHeader, widget.NewSeparator()),
-		container.NewGridWithColumns(2, c.renameFolderBtn, c.delFolderBtn),
+		container.NewHBox(c.iconFolderBtn, layout.NewSpacer(), c.renameFolderBtn, c.delFolderBtn),
 		nil, nil,
 		c.folderList,
 	)
@@ -759,7 +796,14 @@ func (c *Controller) showVaultScreen() {
 }
 
 func (c *Controller) updateFolderActionButtons() {
-	isCustom := c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta"
+	isCustom := c.folderFilter != "" && c.folderFilter != "Todas"
+	if c.iconFolderBtn != nil {
+		if isCustom {
+			c.iconFolderBtn.Enable()
+		} else {
+			c.iconFolderBtn.Disable()
+		}
+	}
 	if c.renameFolderBtn != nil {
 		if isCustom {
 			c.renameFolderBtn.Enable()
@@ -788,7 +832,7 @@ func (c *Controller) refreshFolders() {
 		return
 	}
 
-	items := []string{"Todas", "Sem Pasta"}
+	items := []string{"Todas"}
 	items = append(items, data.Folders...)
 	c.folderItems = items
 
@@ -967,15 +1011,15 @@ func (c *Controller) refreshDetailPanel() {
 		}
 	})
 	siteIcon := newSiteIconWidget(siteRes, 36)
-	folderName := entry.Folder
-	if folderName == "" {
-		folderName = "Sem Pasta"
-	}
 	headerLeft := container.NewHBox(container.NewCenter(siteIcon), titleLbl)
 
 	_ = catLbl
+	metaSubtitle := "Categoria: " + entry.Category
+	if entry.Folder != "" {
+		metaSubtitle += "   |   Pasta: " + entry.Folder
+	}
 	c.detailBox.Add(container.NewBorder(nil, nil, headerLeft, container.NewHBox(editBtn, deleteBtn)))
-	c.detailBox.Add(widget.NewLabel(fmt.Sprintf("Categoria: %s   |   Pasta: %s", entry.Category, folderName)))
+	c.detailBox.Add(widget.NewLabel(metaSubtitle))
 	c.detailBox.Add(widget.NewSeparator())
 	c.detailBox.Add(widget.NewLabel("Usuário / E-mail"))
 	c.detailBox.Add(container.NewBorder(nil, nil, nil, copyUserBtn, userVal))
@@ -1008,7 +1052,7 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 		catSelect.SetSelected("Login")
 	}
 
-	folderOptions := []string{"Sem Pasta"}
+	folderOptions := []string{"Nenhuma"}
 	c.mu.Lock()
 	sess := c.session
 	c.mu.Unlock()
@@ -1021,7 +1065,7 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 	if entry.Folder != "" {
 		folderSelect.SetSelected(entry.Folder)
 	} else {
-		folderSelect.SetSelected("Sem Pasta")
+		folderSelect.SetSelected("Nenhuma")
 	}
 	addFolderInlineBtn := widget.NewButtonWithIcon("", theme.FolderNewIcon(), func() {
 		c.touchActivity()
@@ -1088,7 +1132,7 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 		}
 
 		chosenFolder := folderSelect.Selected
-		if chosenFolder == "Sem Pasta" {
+		if chosenFolder == "Nenhuma" {
 			chosenFolder = ""
 		}
 
@@ -1151,9 +1195,23 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 func (c *Controller) showCreateFolderDialog(onCreated func(string)) {
 	nameEntry := widget.NewEntry()
 	nameEntry.SetPlaceHolder("Ex: Trabalho, Bancos, Pessoal")
+	selectedIcon := "folder"
+	iconPreview := widget.NewIcon(getFolderIconResource(selectedIcon))
+	iconNameLbl := widget.NewLabel(selectedIcon)
+
+	pickIconBtn := widget.NewButtonWithIcon("Escolher Ícone Font Awesome...", theme.ColorPaletteIcon(), func() {
+		c.showFolderIconPickerDialog(selectedIcon, func(chosen string) {
+			selectedIcon = chosen
+			iconPreview.SetResource(getFolderIconResource(chosen))
+			iconNameLbl.SetText(chosen)
+		})
+	})
+
 	d := dialog.NewCustomConfirm("Nova Pasta", "Criar", "Cancelar", container.NewVBox(
 		widget.NewLabel("Nome da Pasta:"),
 		nameEntry,
+		widget.NewLabel("Ícone da Pasta:"),
+		container.NewHBox(iconPreview, iconNameLbl, layout.NewSpacer(), pickIconBtn),
 	), func(ok bool) {
 		if !ok {
 			return
@@ -1176,6 +1234,7 @@ func (c *Controller) showCreateFolderDialog(onCreated func(string)) {
 			dialog.ShowError(fmt.Errorf("nome de pasta inválido ou já existente"), c.window)
 			return
 		}
+		data.SetFolderIcon(name, selectedIcon)
 		if err := sess.Save(); err != nil {
 			dialog.ShowError(err, c.window)
 			return
@@ -1186,7 +1245,58 @@ func (c *Controller) showCreateFolderDialog(onCreated func(string)) {
 			onCreated(name)
 		}
 	}, c.window)
-	d.Resize(fyne.NewSize(380, 170))
+	d.Resize(fyne.NewSize(420, 230))
+	d.Show()
+}
+
+func (c *Controller) showFolderIconPickerDialog(currentIcon string, onPicked func(string)) {
+	searchEntry := widget.NewEntry()
+	searchEntry.SetPlaceHolder("Buscar ícone Font Awesome (ex: lock, bank, code, cloud)...")
+
+	grid := container.NewGridWithColumns(6)
+	var d dialog.Dialog
+
+	populate := func(query string) {
+		grid.Objects = nil
+		q := strings.ToLower(strings.TrimSpace(query))
+		for _, item := range faIconsList {
+			if q != "" && !strings.Contains(item.Name, q) {
+				continue
+			}
+			iconItem := item
+			btn := widget.NewButtonWithIcon("", iconItem.Resource, func() {
+				if d != nil {
+					d.Hide()
+				}
+				if onPicked != nil {
+					onPicked(iconItem.Name)
+				}
+			})
+			if iconItem.Name == currentIcon {
+				btn.Importance = widget.HighImportance
+			}
+			grid.Add(container.NewVBox(
+				btn,
+				widget.NewLabelWithStyle(iconItem.Name, fyne.TextAlignCenter, fyne.TextStyle{}),
+			))
+		}
+		grid.Refresh()
+	}
+
+	populate("")
+	searchEntry.OnChanged = populate
+
+	scroll := container.NewVScroll(grid)
+	scroll.SetMinSize(fyne.NewSize(520, 320))
+
+	body := container.NewBorder(
+		container.NewVBox(searchEntry, widget.NewSeparator()),
+		nil, nil, nil,
+		scroll,
+	)
+
+	d = dialog.NewCustom("Selecionar Ícone (Font Awesome)", "Fechar", body, c.window)
+	d.Resize(fyne.NewSize(560, 430))
 	d.Show()
 }
 

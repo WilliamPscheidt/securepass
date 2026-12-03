@@ -306,13 +306,13 @@ func (c *Controller) showWelcomeScreen() {
 	)
 
 	content := container.NewCenter(
-		makeSurfaceCard(container.NewVBox(
+		container.NewVBox(
 			title,
 			subtitle,
 			widget.NewSeparator(),
 			buttons,
 			infoCard,
-		)),
+		),
 	)
 	c.window.SetContent(container.NewPadded(content))
 }
@@ -481,7 +481,7 @@ func (c *Controller) showUnlockScreen(notice string) {
 		c.showWelcomeScreen()
 	})
 
-	box := makeSurfaceCard(container.NewVBox(
+	box := container.NewVBox(
 		title,
 		pathLabel,
 		widget.NewSeparator(),
@@ -489,9 +489,9 @@ func (c *Controller) showUnlockScreen(notice string) {
 		unlockBtn,
 		switchBtn,
 		statusLbl,
-	))
+	)
 
-	c.window.SetContent(container.NewCenter(container.NewGridWrap(fyne.NewSize(480, 300), box)))
+	c.window.SetContent(container.NewCenter(container.NewGridWrap(fyne.NewSize(460, 280), box)))
 	c.window.Canvas().Focus(pwEntry)
 }
 
@@ -550,12 +550,12 @@ func (c *Controller) showVaultScreen() {
 	})
 	lockBtn.Importance = widget.DangerImportance
 
-	toolbar := makeSurfaceCard(container.NewBorder(
+	toolbar := container.NewBorder(
 		nil, nil,
 		container.NewHBox(newBtn, genBtn),
 		container.NewHBox(catSelect, chgPwBtn, cfgBtn, lockBtn),
 		searchEntry,
-	))
+	)
 
 	// Left Sidebar: Folders
 	newFolderBtn := widget.NewButtonWithIcon("", theme.FolderNewIcon(), func() {
@@ -662,12 +662,12 @@ func (c *Controller) showVaultScreen() {
 	})
 	c.updateFolderActionButtons()
 
-	folderSidebar := makeSurfaceCard(container.NewBorder(
+	folderSidebar := container.NewBorder(
 		container.NewVBox(folderHeader, widget.NewSeparator()),
 		container.NewGridWithColumns(2, c.renameFolderBtn, c.delFolderBtn),
 		nil, nil,
 		c.folderList,
-	))
+	)
 
 	// Middle Column: Entry List
 	c.entryList = widget.NewList(
@@ -724,16 +724,14 @@ func (c *Controller) showVaultScreen() {
 		}
 	}
 
-	entryPane := makeSurfaceCard(c.entryList)
-
 	c.detailBox = container.NewVBox()
 	detailScroll := container.NewVScroll(c.detailBox)
 
-	rightSplit := container.NewHSplit(entryPane, container.NewPadded(detailScroll))
-	rightSplit.Offset = 0.36
+	rightSplit := container.NewHSplit(c.entryList, container.NewPadded(detailScroll))
+	rightSplit.Offset = 0.35
 
 	mainSplit := container.NewHSplit(folderSidebar, rightSplit)
-	mainSplit.Offset = 0.21
+	mainSplit.Offset = 0.20
 
 	c.statusLabel = widget.NewLabel("")
 	c.timerLabel = widget.NewLabel("")
@@ -751,21 +749,13 @@ func (c *Controller) showVaultScreen() {
 		container.NewPadded(toolbar),
 		container.NewPadded(statusBar),
 		nil, nil,
-		container.NewPadded(mainSplit),
+		mainSplit,
 	)
 
 	c.window.SetContent(root)
 	c.refreshFolders()
 	c.refreshEntries()
 	c.refreshDetailPanel()
-}
-
-func makeSurfaceCard(content fyne.CanvasObject) fyne.CanvasObject {
-	bg := canvas.NewRectangle(colorSurfaceCard)
-	bg.CornerRadius = 10
-	bg.StrokeColor = colorBorderSub
-	bg.StrokeWidth = 1
-	return container.NewStack(bg, container.NewPadded(content))
 }
 
 func (c *Controller) updateFolderActionButtons() {
@@ -976,38 +966,27 @@ func (c *Controller) refreshDetailPanel() {
 			c.refreshDetailPanel()
 		}
 	})
-	siteIcon := newSiteIconWidget(siteRes, 40)
+	siteIcon := newSiteIconWidget(siteRes, 36)
 	folderName := entry.Folder
 	if folderName == "" {
 		folderName = "Sem Pasta"
 	}
-	badgeLbl := widget.NewLabel(fmt.Sprintf("%s  •  📁 %s", entry.Category, folderName))
-	headerText := container.NewVBox(titleLbl, badgeLbl)
-	headerLeft := container.NewHBox(container.NewCenter(siteIcon), headerText)
-
-	headerCard := makeSurfaceCard(container.NewBorder(nil, nil, headerLeft, container.NewHBox(editBtn, deleteBtn)))
-
-	credCard := makeSurfaceCard(container.NewVBox(
-		widget.NewLabelWithStyle("Credenciais", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewLabel("Usuário / E-mail"),
-		container.NewBorder(nil, nil, nil, copyUserBtn, userVal),
-		widget.NewLabel("Senha"),
-		container.NewBorder(nil, nil, nil, container.NewHBox(togglePwBtn, copyPwBtn), pwVal),
-	))
-
-	infoCard := makeSurfaceCard(container.NewVBox(
-		widget.NewLabelWithStyle("Detalhes & Notas", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewLabel("URL / Site"),
-		urlVal,
-		widget.NewLabel("Notas Seguras"),
-		notesVal,
-		metaLbl,
-	))
+	headerLeft := container.NewHBox(container.NewCenter(siteIcon), titleLbl)
 
 	_ = catLbl
-	c.detailBox.Add(headerCard)
-	c.detailBox.Add(credCard)
-	c.detailBox.Add(infoCard)
+	c.detailBox.Add(container.NewBorder(nil, nil, headerLeft, container.NewHBox(editBtn, deleteBtn)))
+	c.detailBox.Add(widget.NewLabel(fmt.Sprintf("Categoria: %s   |   Pasta: %s", entry.Category, folderName)))
+	c.detailBox.Add(widget.NewSeparator())
+	c.detailBox.Add(widget.NewLabel("Usuário / E-mail"))
+	c.detailBox.Add(container.NewBorder(nil, nil, nil, copyUserBtn, userVal))
+	c.detailBox.Add(widget.NewLabel("Senha"))
+	c.detailBox.Add(container.NewBorder(nil, nil, nil, container.NewHBox(togglePwBtn, copyPwBtn), pwVal))
+	c.detailBox.Add(widget.NewLabel("URL / Site"))
+	c.detailBox.Add(urlVal)
+	c.detailBox.Add(widget.NewLabel("Notas Seguras"))
+	c.detailBox.Add(notesVal)
+	c.detailBox.Add(widget.NewSeparator())
+	c.detailBox.Add(metaLbl)
 
 	c.detailBox.Refresh()
 }
@@ -1149,27 +1128,24 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 		c.refreshDetailPanel()
 	})
 
-	editorCard := makeSurfaceCard(container.NewVBox(
-		widget.NewLabelWithStyle(heading, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-		widget.NewSeparator(),
-		widget.NewLabel("Título *"),
-		titleEntry,
-		container.NewGridWithColumns(2,
-			container.NewVBox(widget.NewLabel("Categoria"), catSelect),
-			container.NewVBox(widget.NewLabel("Pasta"), container.NewBorder(nil, nil, nil, addFolderInlineBtn, folderSelect)),
-		),
-		widget.NewLabel("Usuário / E-mail"),
-		userEntry,
-		widget.NewLabel("Senha"),
-		container.NewBorder(nil, nil, nil, genInlineBtn, pwEntry),
-		strengthLbl,
-		widget.NewLabel("URL / Site"),
-		urlEntry,
-		widget.NewLabel("Notas Seguras"),
-		notesEntry,
-		container.NewHBox(saveBtn, cancelBtn),
+	c.detailBox.Add(widget.NewLabelWithStyle(heading, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
+	c.detailBox.Add(widget.NewSeparator())
+	c.detailBox.Add(widget.NewLabel("Título *"))
+	c.detailBox.Add(titleEntry)
+	c.detailBox.Add(container.NewGridWithColumns(2,
+		container.NewVBox(widget.NewLabel("Categoria"), catSelect),
+		container.NewVBox(widget.NewLabel("Pasta"), container.NewBorder(nil, nil, nil, addFolderInlineBtn, folderSelect)),
 	))
-	c.detailBox.Add(editorCard)
+	c.detailBox.Add(widget.NewLabel("Usuário / E-mail"))
+	c.detailBox.Add(userEntry)
+	c.detailBox.Add(widget.NewLabel("Senha"))
+	c.detailBox.Add(container.NewBorder(nil, nil, nil, genInlineBtn, pwEntry))
+	c.detailBox.Add(strengthLbl)
+	c.detailBox.Add(widget.NewLabel("URL / Site"))
+	c.detailBox.Add(urlEntry)
+	c.detailBox.Add(widget.NewLabel("Notas Seguras"))
+	c.detailBox.Add(notesEntry)
+	c.detailBox.Add(container.NewHBox(saveBtn, cancelBtn))
 }
 
 func (c *Controller) showCreateFolderDialog(onCreated func(string)) {

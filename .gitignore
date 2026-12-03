@@ -1,8 +1,10 @@
-# Compiled binaries
+# Compiled binaries and installer staging
 *.exe
 *.dll
 *.so
 *.dylib
+*.syso
+cmd/installer/payload/
 
 # Encrypted vaults and local configs (never commit!)
 *.gpv

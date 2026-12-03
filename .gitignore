@@ -1,0 +1,11 @@
+# Compiled binaries
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Encrypted vaults and local configs (never commit!)
+*.gpv
+*.bak
+*.tmp*
+edge-extension/native-host/com.gopassword.vault.json

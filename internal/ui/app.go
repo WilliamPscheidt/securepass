@@ -40,16 +40,21 @@ type Controller struct {
 
 	// Main vault UI state
 	filteredEntries []vault.Entry
+	folderItems     []string
 	selectedID      string
 	searchQuery     string
 	categoryFilter  string
+	folderFilter    string
 	editingEntry    *vault.Entry // non-nil when creating/editing an entry
 
-	entryList   *widget.List
-	detailBox   *fyne.Container
-	statusLabel *widget.Label
-	timerLabel  *widget.Label
-	clipLabel   *widget.Label
+	folderList      *widget.List
+	renameFolderBtn *widget.Button
+	delFolderBtn    *widget.Button
+	entryList       *widget.List
+	detailBox       *fyne.Container
+	statusLabel     *widget.Label
+	timerLabel      *widget.Label
+	clipLabel       *widget.Label
 
 	favicons   *faviconCache
 	stopTicker chan struct{}
@@ -59,7 +64,7 @@ type Controller struct {
 func NewController(app fyne.App) *Controller {
 	app.Settings().SetTheme(&GoPasswordTheme{})
 	win := app.NewWindow("GoPassword — Cofre de Senhas Blindado")
-	win.Resize(fyne.NewSize(1020, 660))
+	win.Resize(fyne.NewSize(1160, 700))
 	win.CenterOnScreen()
 
 	cfg := vault.LoadConfig()
@@ -68,6 +73,7 @@ func NewController(app fyne.App) *Controller {
 		window:         win,
 		cfg:            cfg,
 		categoryFilter: "Todas",
+		folderFilter:   "Todas",
 		lastActivity:   time.Now(),
 		favicons:       newFaviconCache(),
 		stopTicker:     make(chan struct{}),
@@ -300,13 +306,13 @@ func (c *Controller) showWelcomeScreen() {
 	)
 
 	content := container.NewCenter(
-		container.NewVBox(
+		makeSurfaceCard(container.NewVBox(
 			title,
 			subtitle,
 			widget.NewSeparator(),
 			buttons,
 			infoCard,
-		),
+		)),
 	)
 	c.window.SetContent(container.NewPadded(content))
 }
@@ -475,7 +481,7 @@ func (c *Controller) showUnlockScreen(notice string) {
 		c.showWelcomeScreen()
 	})
 
-	box := container.NewVBox(
+	box := makeSurfaceCard(container.NewVBox(
 		title,
 		pathLabel,
 		widget.NewSeparator(),
@@ -483,9 +489,9 @@ func (c *Controller) showUnlockScreen(notice string) {
 		unlockBtn,
 		switchBtn,
 		statusLbl,
-	)
+	))
 
-	c.window.SetContent(container.NewCenter(container.NewGridWrap(fyne.NewSize(460, 280), box)))
+	c.window.SetContent(container.NewCenter(container.NewGridWrap(fyne.NewSize(480, 300), box)))
 	c.window.Canvas().Focus(pwEntry)
 }
 
@@ -515,7 +521,11 @@ func (c *Controller) showVaultScreen() {
 
 	newBtn := widget.NewButtonWithIcon("Nova Entrada", theme.ContentAddIcon(), func() {
 		c.touchActivity()
-		c.editingEntry = &vault.Entry{Category: "Login"}
+		defaultFolder := ""
+		if c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta" {
+			defaultFolder = c.folderFilter
+		}
+		c.editingEntry = &vault.Entry{Category: "Login", Folder: defaultFolder}
 		c.refreshDetailPanel()
 	})
 	newBtn.Importance = widget.HighImportance
@@ -540,13 +550,126 @@ func (c *Controller) showVaultScreen() {
 	})
 	lockBtn.Importance = widget.DangerImportance
 
-	toolbar := container.NewBorder(
+	toolbar := makeSurfaceCard(container.NewBorder(
 		nil, nil,
 		container.NewHBox(newBtn, genBtn),
 		container.NewHBox(catSelect, chgPwBtn, cfgBtn, lockBtn),
 		searchEntry,
+	))
+
+	// Left Sidebar: Folders
+	newFolderBtn := widget.NewButtonWithIcon("", theme.FolderNewIcon(), func() {
+		c.touchActivity()
+		c.showCreateFolderDialog(nil)
+	})
+	folderHeader := container.NewBorder(
+		nil, nil,
+		widget.NewLabelWithStyle("PASTAS", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		newFolderBtn,
 	)
 
+	c.folderList = widget.NewList(
+		func() int {
+			return len(c.folderItems)
+		},
+		func() fyne.CanvasObject {
+			icon := widget.NewIcon(theme.FolderIcon())
+			name := widget.NewLabel("Pasta")
+			count := widget.NewLabelWithStyle("0", fyne.TextAlignTrailing, fyne.TextStyle{Monospace: true})
+			return container.NewBorder(nil, nil, icon, count, name)
+		},
+		func(id widget.ListItemID, obj fyne.CanvasObject) {
+			if id < 0 || id >= len(c.folderItems) {
+				return
+			}
+			fName := c.folderItems[id]
+			border := obj.(*fyne.Container)
+			nameLbl := border.Objects[0].(*widget.Label)
+			iconWidget := border.Objects[1].(*widget.Icon)
+			countLbl := border.Objects[2].(*widget.Label)
+
+			nameLbl.SetText(fName)
+			if fName == "Todas" {
+				iconWidget.SetResource(theme.HomeIcon())
+			} else if fName == "Sem Pasta" {
+				iconWidget.SetResource(theme.FileIcon())
+			} else {
+				iconWidget.SetResource(theme.FolderIcon())
+			}
+
+			cnt := 0
+			c.mu.Lock()
+			sess := c.session
+			c.mu.Unlock()
+			if sess != nil {
+				if data, err := sess.Data(); err == nil {
+					cnt = data.FolderCount(fName)
+				}
+			}
+			countLbl.SetText(strconv.Itoa(cnt))
+		},
+	)
+	c.folderList.OnSelected = func(id widget.ListItemID) {
+		c.touchActivity()
+		if id >= 0 && id < len(c.folderItems) {
+			c.folderFilter = c.folderItems[id]
+			c.updateFolderActionButtons()
+			c.refreshEntries()
+		}
+	}
+
+	c.renameFolderBtn = widget.NewButtonWithIcon("Renomear", theme.DocumentCreateIcon(), func() {
+		c.touchActivity()
+		if c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta" {
+			c.showRenameFolderDialog(c.folderFilter)
+		}
+	})
+	c.delFolderBtn = widget.NewButtonWithIcon("Excluir", theme.DeleteIcon(), func() {
+		c.touchActivity()
+		if c.folderFilter == "" || c.folderFilter == "Todas" || c.folderFilter == "Sem Pasta" {
+			return
+		}
+		target := c.folderFilter
+		dialog.ShowConfirm(
+			"Excluir Pasta",
+			fmt.Sprintf("Excluir a pasta '%s'?\nAs senhas dentro dela não serão apagadas — elas irão para 'Sem Pasta'.", target),
+			func(ok bool) {
+				if !ok {
+					return
+				}
+				c.mu.Lock()
+				sess := c.session
+				c.mu.Unlock()
+				if sess == nil {
+					return
+				}
+				data, err := sess.Data()
+				if err != nil {
+					return
+				}
+				data.DeleteFolder(target)
+				if err := sess.Save(); err != nil {
+					dialog.ShowError(err, c.window)
+					return
+				}
+				c.folderFilter = "Todas"
+				c.refreshFolders()
+				c.refreshEntries()
+				c.refreshDetailPanel()
+			},
+			c.window,
+		)
+	})
+	c.updateFolderActionButtons()
+
+	folderSidebar := makeSurfaceCard(container.NewBorder(
+		container.NewVBox(folderHeader, widget.NewSeparator()),
+		container.NewGridWithColumns(2, c.renameFolderBtn, c.delFolderBtn),
+		nil, nil,
+		c.folderList,
+	))
+
+	// Middle Column: Entry List
 	c.entryList = widget.NewList(
 		func() int {
 			return len(c.filteredEntries)
@@ -565,11 +688,16 @@ func (c *Controller) showVaultScreen() {
 			border := obj.(*fyne.Container)
 			textBox := border.Objects[0].(*fyne.Container)
 			textBox.Objects[0].(*widget.Label).SetText(e.Title)
-			subText := e.Category
+			metaParts := []string{}
 			if e.Username != "" {
-				subText = e.Username + " • " + e.Category
+				metaParts = append(metaParts, e.Username)
 			}
-			textBox.Objects[1].(*widget.Label).SetText(subText)
+			if e.Folder != "" {
+				metaParts = append(metaParts, "📁 "+e.Folder)
+			} else {
+				metaParts = append(metaParts, e.Category)
+			}
+			textBox.Objects[1].(*widget.Label).SetText(strings.Join(metaParts, " • "))
 
 			iconCenter := border.Objects[1].(*fyne.Container)
 			img := iconCenter.Objects[0].(*canvas.Image)
@@ -596,11 +724,16 @@ func (c *Controller) showVaultScreen() {
 		}
 	}
 
+	entryPane := makeSurfaceCard(c.entryList)
+
 	c.detailBox = container.NewVBox()
 	detailScroll := container.NewVScroll(c.detailBox)
 
-	split := container.NewHSplit(c.entryList, container.NewPadded(detailScroll))
-	split.Offset = 0.34
+	rightSplit := container.NewHSplit(entryPane, container.NewPadded(detailScroll))
+	rightSplit.Offset = 0.36
+
+	mainSplit := container.NewHSplit(folderSidebar, rightSplit)
+	mainSplit.Offset = 0.21
 
 	c.statusLabel = widget.NewLabel("")
 	c.timerLabel = widget.NewLabel("")
@@ -618,12 +751,67 @@ func (c *Controller) showVaultScreen() {
 		container.NewPadded(toolbar),
 		container.NewPadded(statusBar),
 		nil, nil,
-		split,
+		container.NewPadded(mainSplit),
 	)
 
 	c.window.SetContent(root)
+	c.refreshFolders()
 	c.refreshEntries()
 	c.refreshDetailPanel()
+}
+
+func makeSurfaceCard(content fyne.CanvasObject) fyne.CanvasObject {
+	bg := canvas.NewRectangle(colorSurfaceCard)
+	bg.CornerRadius = 10
+	bg.StrokeColor = colorBorderSub
+	bg.StrokeWidth = 1
+	return container.NewStack(bg, container.NewPadded(content))
+}
+
+func (c *Controller) updateFolderActionButtons() {
+	isCustom := c.folderFilter != "" && c.folderFilter != "Todas" && c.folderFilter != "Sem Pasta"
+	if c.renameFolderBtn != nil {
+		if isCustom {
+			c.renameFolderBtn.Enable()
+		} else {
+			c.renameFolderBtn.Disable()
+		}
+	}
+	if c.delFolderBtn != nil {
+		if isCustom {
+			c.delFolderBtn.Enable()
+		} else {
+			c.delFolderBtn.Disable()
+		}
+	}
+}
+
+func (c *Controller) refreshFolders() {
+	c.mu.Lock()
+	sess := c.session
+	c.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	data, err := sess.Data()
+	if err != nil {
+		return
+	}
+
+	items := []string{"Todas", "Sem Pasta"}
+	items = append(items, data.Folders...)
+	c.folderItems = items
+
+	if c.folderList != nil {
+		c.folderList.Refresh()
+		for i, item := range c.folderItems {
+			if item == c.folderFilter {
+				c.folderList.Select(i)
+				break
+			}
+		}
+	}
+	c.updateFolderActionButtons()
 }
 
 func (c *Controller) refreshEntries() {
@@ -638,12 +826,15 @@ func (c *Controller) refreshEntries() {
 		return
 	}
 
-	c.filteredEntries = data.FilterEntries(c.searchQuery, c.categoryFilter)
+	c.filteredEntries = data.FilterEntries(c.searchQuery, c.categoryFilter, c.folderFilter)
 	if c.entryList != nil {
 		c.entryList.Refresh()
 	}
+	if c.folderList != nil {
+		c.folderList.Refresh()
+	}
 	if c.statusLabel != nil {
-		c.statusLabel.SetText(fmt.Sprintf("%s • %d entrada(s)", filepath.Base(c.currentPath), len(data.Entries)))
+		c.statusLabel.SetText(fmt.Sprintf("%s • %d entrada(s) • %d pasta(s)", filepath.Base(c.currentPath), len(data.Entries), len(data.Folders)))
 	}
 }
 
@@ -785,22 +976,38 @@ func (c *Controller) refreshDetailPanel() {
 			c.refreshDetailPanel()
 		}
 	})
-	siteIcon := newSiteIconWidget(siteRes, 36)
-	headerLeft := container.NewHBox(container.NewCenter(siteIcon), titleLbl)
+	siteIcon := newSiteIconWidget(siteRes, 40)
+	folderName := entry.Folder
+	if folderName == "" {
+		folderName = "Sem Pasta"
+	}
+	badgeLbl := widget.NewLabel(fmt.Sprintf("%s  •  📁 %s", entry.Category, folderName))
+	headerText := container.NewVBox(titleLbl, badgeLbl)
+	headerLeft := container.NewHBox(container.NewCenter(siteIcon), headerText)
 
-	c.detailBox.Add(container.NewBorder(nil, nil, headerLeft, container.NewHBox(editBtn, deleteBtn)))
-	c.detailBox.Add(catLbl)
-	c.detailBox.Add(widget.NewSeparator())
-	c.detailBox.Add(widget.NewLabel("Usuário / E-mail"))
-	c.detailBox.Add(container.NewBorder(nil, nil, nil, copyUserBtn, userVal))
-	c.detailBox.Add(widget.NewLabel("Senha"))
-	c.detailBox.Add(container.NewBorder(nil, nil, nil, container.NewHBox(togglePwBtn, copyPwBtn), pwVal))
-	c.detailBox.Add(widget.NewLabel("URL / Site"))
-	c.detailBox.Add(urlVal)
-	c.detailBox.Add(widget.NewLabel("Notas Seguras"))
-	c.detailBox.Add(notesVal)
-	c.detailBox.Add(widget.NewSeparator())
-	c.detailBox.Add(metaLbl)
+	headerCard := makeSurfaceCard(container.NewBorder(nil, nil, headerLeft, container.NewHBox(editBtn, deleteBtn)))
+
+	credCard := makeSurfaceCard(container.NewVBox(
+		widget.NewLabelWithStyle("Credenciais", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewLabel("Usuário / E-mail"),
+		container.NewBorder(nil, nil, nil, copyUserBtn, userVal),
+		widget.NewLabel("Senha"),
+		container.NewBorder(nil, nil, nil, container.NewHBox(togglePwBtn, copyPwBtn), pwVal),
+	))
+
+	infoCard := makeSurfaceCard(container.NewVBox(
+		widget.NewLabelWithStyle("Detalhes & Notas", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewLabel("URL / Site"),
+		urlVal,
+		widget.NewLabel("Notas Seguras"),
+		notesVal,
+		metaLbl,
+	))
+
+	_ = catLbl
+	c.detailBox.Add(headerCard)
+	c.detailBox.Add(credCard)
+	c.detailBox.Add(infoCard)
 
 	c.detailBox.Refresh()
 }
@@ -810,8 +1017,6 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 	if entry.ID != "" {
 		heading = "Editar Entrada"
 	}
-	c.detailBox.Add(widget.NewLabelWithStyle(heading, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
-	c.detailBox.Add(widget.NewSeparator())
 
 	titleEntry := widget.NewEntry()
 	titleEntry.SetPlaceHolder("Ex: Banco, GitHub, Servidor Produção")
@@ -823,6 +1028,31 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 	} else {
 		catSelect.SetSelected("Login")
 	}
+
+	folderOptions := []string{"Sem Pasta"}
+	c.mu.Lock()
+	sess := c.session
+	c.mu.Unlock()
+	if sess != nil {
+		if data, err := sess.Data(); err == nil {
+			folderOptions = append(folderOptions, data.Folders...)
+		}
+	}
+	folderSelect := widget.NewSelect(folderOptions, nil)
+	if entry.Folder != "" {
+		folderSelect.SetSelected(entry.Folder)
+	} else {
+		folderSelect.SetSelected("Sem Pasta")
+	}
+	addFolderInlineBtn := widget.NewButtonWithIcon("", theme.FolderNewIcon(), func() {
+		c.touchActivity()
+		c.showCreateFolderDialog(func(newFolder string) {
+			folderOptions = append(folderOptions, newFolder)
+			folderSelect.Options = folderOptions
+			folderSelect.SetSelected(newFolder)
+			folderSelect.Refresh()
+		})
+	})
 
 	userEntry := widget.NewEntry()
 	userEntry.SetPlaceHolder("usuario@exemplo.com")
@@ -878,6 +1108,11 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 			return
 		}
 
+		chosenFolder := folderSelect.Selected
+		if chosenFolder == "Sem Pasta" {
+			chosenFolder = ""
+		}
+
 		updated := vault.Entry{
 			ID:       entry.ID,
 			Title:    strings.TrimSpace(titleEntry.Text),
@@ -885,6 +1120,7 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 			Password: pwEntry.Text,
 			URL:      strings.TrimSpace(urlEntry.Text),
 			Category: catSelect.Selected,
+			Folder:   chosenFolder,
 			Notes:    notesEntry.Text,
 		}
 		if err := data.UpsertEntry(updated); err != nil {
@@ -896,12 +1132,12 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 			return
 		}
 
-		// Find saved ID (in case it was newly generated).
 		if updated.ID == "" && len(data.Entries) > 0 {
 			updated.ID = data.Entries[len(data.Entries)-1].ID
 		}
 		c.selectedID = updated.ID
 		c.editingEntry = nil
+		c.refreshFolders()
 		c.refreshEntries()
 		c.refreshDetailPanel()
 	})
@@ -913,20 +1149,107 @@ func (c *Controller) renderEditor(entry *vault.Entry) {
 		c.refreshDetailPanel()
 	})
 
-	c.detailBox.Add(widget.NewLabel("Título *"))
-	c.detailBox.Add(titleEntry)
-	c.detailBox.Add(widget.NewLabel("Categoria"))
-	c.detailBox.Add(catSelect)
-	c.detailBox.Add(widget.NewLabel("Usuário / E-mail"))
-	c.detailBox.Add(userEntry)
-	c.detailBox.Add(widget.NewLabel("Senha"))
-	c.detailBox.Add(container.NewBorder(nil, nil, nil, genInlineBtn, pwEntry))
-	c.detailBox.Add(strengthLbl)
-	c.detailBox.Add(widget.NewLabel("URL / Site"))
-	c.detailBox.Add(urlEntry)
-	c.detailBox.Add(widget.NewLabel("Notas Seguras"))
-	c.detailBox.Add(notesEntry)
-	c.detailBox.Add(container.NewHBox(saveBtn, cancelBtn))
+	editorCard := makeSurfaceCard(container.NewVBox(
+		widget.NewLabelWithStyle(heading, fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+		widget.NewSeparator(),
+		widget.NewLabel("Título *"),
+		titleEntry,
+		container.NewGridWithColumns(2,
+			container.NewVBox(widget.NewLabel("Categoria"), catSelect),
+			container.NewVBox(widget.NewLabel("Pasta"), container.NewBorder(nil, nil, nil, addFolderInlineBtn, folderSelect)),
+		),
+		widget.NewLabel("Usuário / E-mail"),
+		userEntry,
+		widget.NewLabel("Senha"),
+		container.NewBorder(nil, nil, nil, genInlineBtn, pwEntry),
+		strengthLbl,
+		widget.NewLabel("URL / Site"),
+		urlEntry,
+		widget.NewLabel("Notas Seguras"),
+		notesEntry,
+		container.NewHBox(saveBtn, cancelBtn),
+	))
+	c.detailBox.Add(editorCard)
+}
+
+func (c *Controller) showCreateFolderDialog(onCreated func(string)) {
+	nameEntry := widget.NewEntry()
+	nameEntry.SetPlaceHolder("Ex: Trabalho, Bancos, Pessoal")
+	d := dialog.NewCustomConfirm("Nova Pasta", "Criar", "Cancelar", container.NewVBox(
+		widget.NewLabel("Nome da Pasta:"),
+		nameEntry,
+	), func(ok bool) {
+		if !ok {
+			return
+		}
+		name := strings.TrimSpace(nameEntry.Text)
+		if name == "" {
+			return
+		}
+		c.mu.Lock()
+		sess := c.session
+		c.mu.Unlock()
+		if sess == nil {
+			return
+		}
+		data, err := sess.Data()
+		if err != nil {
+			return
+		}
+		if !data.EnsureFolder(name) {
+			dialog.ShowError(fmt.Errorf("nome de pasta inválido ou já existente"), c.window)
+			return
+		}
+		if err := sess.Save(); err != nil {
+			dialog.ShowError(err, c.window)
+			return
+		}
+		c.refreshFolders()
+		c.refreshEntries()
+		if onCreated != nil {
+			onCreated(name)
+		}
+	}, c.window)
+	d.Resize(fyne.NewSize(380, 170))
+	d.Show()
+}
+
+func (c *Controller) showRenameFolderDialog(oldName string) {
+	nameEntry := widget.NewEntry()
+	nameEntry.SetText(oldName)
+	d := dialog.NewCustomConfirm("Renomear Pasta", "Salvar", "Cancelar", container.NewVBox(
+		widget.NewLabel("Novo nome da pasta:"),
+		nameEntry,
+	), func(ok bool) {
+		if !ok {
+			return
+		}
+		newName := strings.TrimSpace(nameEntry.Text)
+		c.mu.Lock()
+		sess := c.session
+		c.mu.Unlock()
+		if sess == nil {
+			return
+		}
+		data, err := sess.Data()
+		if err != nil {
+			return
+		}
+		if !data.RenameFolder(oldName, newName) {
+			dialog.ShowError(fmt.Errorf("nome inválido ou pasta já existe"), c.window)
+			return
+		}
+		if err := sess.Save(); err != nil {
+			dialog.ShowError(err, c.window)
+			return
+		}
+		c.folderFilter = newName
+		c.refreshFolders()
+		c.refreshEntries()
+		c.refreshDetailPanel()
+	}, c.window)
+	d.Resize(fyne.NewSize(380, 170))
+	d.Show()
 }
 
 // ============================================================================

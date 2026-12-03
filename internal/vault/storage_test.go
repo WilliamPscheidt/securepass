@@ -91,3 +91,40 @@ func TestVaultLifecycleAndChangeMasterPassword(t *testing.T) {
 		t.Fatalf("entries corrupted after password change: %+v", data3.Entries)
 	}
 }
+
+func TestVaultFolders(t *testing.T) {
+	v := &VaultData{}
+	if !v.EnsureFolder("Trabalho") {
+		t.Fatal("expected EnsureFolder Trabalho to succeed")
+	}
+	if v.EnsureFolder("trabalho") {
+		t.Fatal("expected duplicate case-insensitive folder to be rejected")
+	}
+	if v.EnsureFolder("Todas") || v.EnsureFolder("Sem Pasta") {
+		t.Fatal("expected reserved folder names to be rejected")
+	}
+
+	_ = v.UpsertEntry(Entry{Title: "AWS", Category: "Login", Folder: "Trabalho"})
+	_ = v.UpsertEntry(Entry{Title: "Personal", Category: "Login", Folder: ""})
+
+	if got := len(v.FilterEntries("", "Todas", "Trabalho")); got != 1 {
+		t.Fatalf("expected 1 entry in Trabalho, got %d", got)
+	}
+	if got := len(v.FilterEntries("", "Todas", "Sem Pasta")); got != 1 {
+		t.Fatalf("expected 1 entry in Sem Pasta, got %d", got)
+	}
+
+	if !v.RenameFolder("Trabalho", "Empresa") {
+		t.Fatal("expected RenameFolder to succeed")
+	}
+	if got := len(v.FilterEntries("", "Todas", "Empresa")); got != 1 {
+		t.Fatalf("expected 1 entry in Empresa after rename, got %d", got)
+	}
+
+	if !v.DeleteFolder("Empresa") {
+		t.Fatal("expected DeleteFolder to succeed")
+	}
+	if got := len(v.FilterEntries("", "Todas", "Sem Pasta")); got != 2 {
+		t.Fatalf("expected 2 entries in Sem Pasta after DeleteFolder, got %d", got)
+	}
+}
